@@ -20,11 +20,29 @@ namespace ShadowFNT {
         public string fileName;
         public string filterString;
         private List<TableEntry> entryTable;
-        private const int ENTRY_SIZE = 20;
+        private const int ENTRY_SIZE = 0x14;
+        private const int ENTRY_SIZE_E3 = 0x1C;
+
+        /// <summary>
+        /// true if E3 FNT format.
+        /// </summary>
+        public bool IsE3 { get; private set; }
+
+        // Length of single table entry
+        private int EntrySize => IsE3 ? ENTRY_SIZE_E3 : ENTRY_SIZE;
+
+        // E3 strings end in \0\0
+        private int TerminatorPadding => IsE3 ? 2 : 0;
+
+        private int SubtitleByteSize(string subtitle) => subtitle.Length * 2 + TerminatorPadding;
 
         public FNT(string fileName, ref byte[] file) {
             this = ParseFNTFile(fileName, ref file);
             this.fileName = fileName;
+        }
+
+        public FNT(string fileName, ref byte[] file, bool isE3) {
+            this = ParseFNTFile(fileName, ref file, "", isE3);
         }
 
         /// <summary>
@@ -35,18 +53,28 @@ namespace ShadowFNT {
         /// <param name="filterString">String to remove when ToString() is called.</param>
         /// <returns>FNT instance from the provided data.</returns>
         public static FNT ParseFNTFile(string fileName, ref byte[] file, string filterString = "") {
+            return ParseFNTFile(fileName, ref file, filterString, false);
+        }
+
+        /// <summary>
+        /// Parses a .FNT file
+        /// </summary>
+        /// <param name="fileName">Full name (not SafeName) of the FNT file.</param>
+        /// <param name="file">Bytes of FNT to parse.</param>
+        /// <param name="filterString">String to remove when ToString() is called.</param>
+        /// <param name="isE3">true if E3 FNT.</param>
+        /// <returns>FNT instance from the provided data.</returns>
+        public static FNT ParseFNTFile(string fileName, ref byte[] file, string filterString, bool isE3) {
             FNT fnt = new FNT {
                 fileName = fileName,
-                filterString = filterString
+                filterString = filterString,
+                IsE3 = isE3
             };
 
             int numberOfEntries = BitConverter.ToInt32(file, 0);
             int positionIndex = 4; // position of byte to read
 
             fnt.entryTable = new List<TableEntry>();
-
-            // Length of single table entry
-            int subtitleTableEntryStructSize = 0x14;
 
             // read table entries
             for (int i = 0; i < numberOfEntries; i++) {
@@ -58,8 +86,13 @@ namespace ShadowFNT {
                     audioId = BitConverter.ToInt32(file, positionIndex + 16)
                 };
 
+                if (isE3) {
+                    entry.e3Unknown1 = BitConverter.ToInt32(file, positionIndex + 20);
+                    entry.e3Unknown2 = BitConverter.ToInt32(file, positionIndex + 24);
+                }
+
                 fnt.entryTable.Add(entry);
-                positionIndex += subtitleTableEntryStructSize;
+                positionIndex += fnt.EntrySize;
             }
 
             // read UTF-16 strings
@@ -102,17 +135,26 @@ namespace ShadowFNT {
                 BitConverter.GetBytes((int)entryTable[i].entryType).ToList().ForEach(b => { fntFile.Add(b); });
                 BitConverter.GetBytes(entryTable[i].subtitleActiveTime).ToList().ForEach(b => { fntFile.Add(b); });
                 BitConverter.GetBytes(entryTable[i].audioId).ToList().ForEach(b => { fntFile.Add(b); });
+                if (IsE3) {
+                    BitConverter.GetBytes(entryTable[i].e3Unknown1).ToList().ForEach(b => { fntFile.Add(b); });
+                    BitConverter.GetBytes(entryTable[i].e3Unknown2).ToList().ForEach(b => { fntFile.Add(b); });
+                }
             }
 
             // write UTF-16 entries
-            for (int i = 0; i < entryTable.Count; i++)
+            for (int i = 0; i < entryTable.Count; i++) {
                 Encoding.Unicode.GetBytes(entryTable[i].subtitle).ToList().ForEach(b => { fntFile.Add(b); });
+                for (int pad = 0; pad < TerminatorPadding; pad++)
+                    fntFile.Add(0x00);
+            }
 
             // add 4 null bytes to satisfy in-game parser's constraint to close file of any size
-            fntFile.Add(0x00);
-            fntFile.Add(0x00);
-            fntFile.Add(0x00);
-            fntFile.Add(0x00);
+            if (!IsE3) {
+                fntFile.Add(0x00);
+                fntFile.Add(0x00);
+                fntFile.Add(0x00);
+                fntFile.Add(0x00);
+            }
 
             return fntFile.ToArray();
         }
@@ -142,6 +184,9 @@ namespace ShadowFNT {
                 return false;
             }
 
+            if (IsE3 != compareFnt.IsE3)
+                return false;
+
             for (int i = 0; i < entryTable.Count; i++) {
                 if (entryTable[i].subtitle != compareFnt.entryTable[i].subtitle)
                     return false;
@@ -154,6 +199,10 @@ namespace ShadowFNT {
                 if (entryTable[i].subtitleActiveTime != compareFnt.entryTable[i].subtitleActiveTime)
                     return false;
                 if (entryTable[i].audioId != compareFnt.entryTable[i].audioId)
+                    return false;
+                if (entryTable[i].e3Unknown1 != compareFnt.entryTable[i].e3Unknown1)
+                    return false;
+                if (entryTable[i].e3Unknown2 != compareFnt.entryTable[i].e3Unknown2)
                     return false;
             }
             return true;
@@ -169,6 +218,8 @@ namespace ShadowFNT {
                     hash = hash * 23 + entryTable[i].entryType.GetHashCode();
                     hash = hash * 23 + entryTable[i].subtitleActiveTime.GetHashCode();
                     hash = hash * 23 + entryTable[i].audioId.GetHashCode();
+                    hash = hash * 23 + entryTable[i].e3Unknown1.GetHashCode();
+                    hash = hash * 23 + entryTable[i].e3Unknown2.GetHashCode();
                 }
                 return hash;
             }
@@ -375,17 +426,17 @@ namespace ShadowFNT {
                 subtitle = "\0"
             };
             entryTable.Insert(successor, newEntry);
-            //correct subtitleAddress for all succeeding entries: add 2
+            //correct subtitleAddress for all succeeding entries
             for (int i = successor + 1; i < entryTable.Count; i++) {
                 TableEntry succeedingEntry = entryTable[i];
-                succeedingEntry.subtitleAddress = entryTable[i].subtitleAddress + 2;
+                succeedingEntry.subtitleAddress = entryTable[i].subtitleAddress + SubtitleByteSize(newEntry.subtitle);
                 entryTable[i] = succeedingEntry;
             }
 
             //grow an entry size for all
             for (int i = 0; i < entryTable.Count; i++) {
                 TableEntry entry = entryTable[i];
-                entry.subtitleAddress += ENTRY_SIZE;
+                entry.subtitleAddress += EntrySize;
                 entryTable[i] = entry;
             }
             return true;
@@ -396,7 +447,7 @@ namespace ShadowFNT {
         /// </summary>
         /// <param name="tableEntryIndex">The index of the entry.</param>
         public void DeleteEntry(int tableEntryIndex) {
-            int chardiff = entryTable[tableEntryIndex].subtitle.Length * 2; //successor's address - original entry is difference
+            int chardiff = SubtitleByteSize(entryTable[tableEntryIndex].subtitle); //successor's address - original entry is difference
             entryTable.RemoveAt(tableEntryIndex);
             //correct subtitleAddress for all succeeding entries (start at self since successor occupies old location)
             for (int i = tableEntryIndex; i < entryTable.Count; i++) {
@@ -408,7 +459,7 @@ namespace ShadowFNT {
             //shrink an entry size for all
             for (int i = 0; i < entryTable.Count; i++) {
                 TableEntry entry = entryTable[i];
-                entry.subtitleAddress -= ENTRY_SIZE;
+                entry.subtitleAddress -= EntrySize;
                 entryTable[i] = entry;
             }
         }
@@ -421,7 +472,7 @@ namespace ShadowFNT {
             // Calculate entry size + header to determine entry 0 without assuming source of truth
             int addressStart = 0;
             addressStart += 4; // add 4 for entryCount (4 bytes)
-            addressStart += ENTRY_SIZE * entryTable.Count; // add a slot for every entry
+            addressStart += EntrySize * entryTable.Count; // add a slot for every entry
 
             if (addressStart != entryTable[0].subtitleAddress) {
                 TableEntry entry0 = entryTable[0];
@@ -432,7 +483,7 @@ namespace ShadowFNT {
             for (int i = 1; i < entryTable.Count; i++) {
                 TableEntry predecessor = entryTable[i - 1];
                 TableEntry entry = entryTable[i];
-                entry.subtitleAddress = predecessor.subtitleAddress + predecessor.subtitle.Length * 2;
+                entry.subtitleAddress = predecessor.subtitleAddress + SubtitleByteSize(predecessor.subtitle);
                 entryTable[i] = entry;
             }
         }

@@ -21,6 +21,12 @@ byte[] readFile = File.ReadAllBytes(fntFilePath);
 FNT fnt = FNT.ParseFNTFile(fntFilePath, ref readFile);
 ```
 
+For E3 FNT files set the last param (isE3) to `true`.
+
+```csharp
+FNT fnt = FNT.ParseFNTFile(fntFilePath, ref readFile, "", true);
+```
+
 To convert the file back to bytes, use the `ToBytes` method.
 
 ```csharp

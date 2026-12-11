@@ -30,6 +30,9 @@
     <None Update="Assets\corrupted_stg0501_EN_resave.fnt">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
+    <None Update="Assets\stg0201_EN_E3.fnt">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="Assets\stg0100_EN.fnt">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
